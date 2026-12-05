@@ -1,0 +1,78 @@
+name: WebHook APK Static Analysis
+
+on:
+  push:
+    branches:
+      - "review/apk-static-analysis"
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout APK
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download JADX 1.5.7
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 \
+            https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip \
+            -o /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          JADX="$(find /tmp/jadx -type f -path '*/bin/jadx' -print -quit)"
+          test -n "$JADX"
+          chmod +x "$JADX"
+          echo "JADX=$JADX" >> "$GITHUB_ENV"
+          "$JADX" --version
+
+      - name: Record APK metadata
+        run: |
+          set -euo pipefail
+          mkdir -p review-output
+          sha256sum web-hook.apk > review-output/sha256.txt
+          stat -c 'size_bytes=%s' web-hook.apk > review-output/file-info.txt
+          unzip -Z1 web-hook.apk > review-output/apk-entries.txt
+          keytool -printcert -jarfile web-hook.apk > review-output/signing-certificate.txt 2>&1 || true
+
+      - name: Decompile APK
+        run: |
+          set +e
+          "$JADX" --show-bad-code --deobf --threads-count 2 \
+            -d review-output/decompiled web-hook.apk \
+            > review-output/jadx.log 2>&1
+          status=$?
+          set -e
+          echo "jadx_exit_code=$status" > review-output/decompile-status.txt
+          find review-output/decompiled -type f | sort > review-output/decompiled-files.txt || true
+          echo "source_file_count=$(find review-output/decompiled/sources -type f -name '*.java' 2>/dev/null | wc -l)" >> review-output/decompile-status.txt
+          echo "resource_file_count=$(find review-output/decompiled/resources -type f 2>/dev/null | wc -l)" >> review-output/decompile-status.txt
+          exit 0
+
+      - name: Build searchable feature index
+        if: always()
+        run: |
+          set +e
+          rg -n -i --glob '*.java' \
+            'WebView|WebViewClient|WebChromeClient|shouldInterceptRequest|shouldOverrideUrlLoading|addJavascriptInterface|evaluateJavascript|CookieManager|okhttp|retrofit|HttpURLConnection|DownloadManager|MediaExtractor|MediaCodec|ExoPlayer|Media3|HlsMediaSource|DashMediaSource|Jsoup|DocumentBuilder|SAXParser|WorkManager|AlarmManager|BroadcastReceiver|AccessibilityService|VpnService|NotificationListenerService|DexClassLoader|PackageManager' \
+            review-output/decompiled/sources > review-output/feature-index.txt 2>&1
+          exit 0
+
+      - name: Upload analysis artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webhook-apk-static-review
+          path: review-output/
+          if-no-files-found: error
+          retention-days: 7
