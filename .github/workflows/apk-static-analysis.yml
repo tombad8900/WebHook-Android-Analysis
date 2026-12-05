@@ -64,10 +64,16 @@ jobs:
         if: always()
         run: |
           set +e
-          rg -n -i --glob '*.java' \
+          grep -RniE --include='*.java' \
             'WebView|WebViewClient|WebChromeClient|shouldInterceptRequest|shouldOverrideUrlLoading|addJavascriptInterface|evaluateJavascript|CookieManager|okhttp|retrofit|HttpURLConnection|DownloadManager|MediaExtractor|MediaCodec|ExoPlayer|Media3|HlsMediaSource|DashMediaSource|Jsoup|DocumentBuilder|SAXParser|WorkManager|AlarmManager|BroadcastReceiver|AccessibilityService|VpnService|NotificationListenerService|DexClassLoader|PackageManager' \
             review-output/decompiled/sources > review-output/feature-index.txt 2>&1
-          exit 0
+          status=$?
+          set -e
+          echo "grep_exit_code=$status" > review-output/feature-index-status.txt
+          if [ "$status" -gt 1 ]; then
+            echo "Feature index generation failed" >&2
+            exit "$status"
+          fi
 
       - name: Upload analysis artifact
         if: always()
