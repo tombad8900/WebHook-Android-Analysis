@@ -1,6 +1,7 @@
 name: WebHook APK Static Analysis
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "review/apk-static-analysis"
